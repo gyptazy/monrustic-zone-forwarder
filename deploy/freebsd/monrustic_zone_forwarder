@@ -1,0 +1,39 @@
+#!/bin/sh
+#
+# PROVIDE: monrustic_zone_forwarder
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+#
+# Add to /etc/rc.conf:  monrustic_zone_forwarder_enable="YES"
+#
+# monrustic_zone_forwarder_config: configuration file (/usr/local/etc/monrustic/forwarder.yaml)
+# monrustic_zone_forwarder_user:   user the forwarder runs as (monrustic-zone-forwarder)
+
+. /etc/rc.subr
+
+name="monrustic_zone_forwarder"
+rcvar="monrustic_zone_forwarder_enable"
+
+load_rc_config $name
+: ${monrustic_zone_forwarder_enable:="NO"}
+: ${monrustic_zone_forwarder_config:="/usr/local/etc/monrustic/forwarder.yaml"}
+: ${monrustic_zone_forwarder_user:="monrustic-zone-forwarder"}
+
+# rc.subr starts daemon(8) as ${monrustic_zone_forwarder_user} (with su), so the pid file lives
+# in a directory of that user. (daemon -u fails after its own privilege drop.)
+rundir="/var/run/${name}"
+pidfile="${rundir}/${name}.pid"
+start_precmd="${name}_prestart"
+command="/usr/sbin/daemon"
+# The pid file holds the pid of daemon(8), so procname stays daemon.
+program="/usr/local/bin/monrustic-zone-forwarder"
+# daemon(8) supervises the forwarder (restarting it if it exits) and writes its own pid to the
+# pid file; the forwarder's output goes to syslog.
+command_args="-r -S -T monrustic-zone-forwarder -P ${pidfile} ${program} --config ${monrustic_zone_forwarder_config}"
+
+monrustic_zone_forwarder_prestart()
+{
+    install -d -o "${monrustic_zone_forwarder_user}" -m 0755 "${rundir}"
+}
+
+run_rc_command "$1"

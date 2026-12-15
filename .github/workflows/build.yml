@@ -1,0 +1,243 @@
+# Builds binaries and packages (.deb, .rpm, FreeBSD .pkg, .tar.gz) and, for tags like
+# v0.3.0, publishes a GitHub release with all artifacts and a SHA256SUMS file.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  BIN: monrustic-zone-forwarder
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  linux:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: sed -i "0,/^version = \".*\"/s//version = \"${GITHUB_REF_NAME#v}\"/" Cargo.toml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.arch }}
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild,cargo-deb,cargo-generate-rpm
+      # glibc 2.28: runs on Debian 10+, Ubuntu 20.04+ and RHEL/Rocky/Alma 8+.
+      - name: Build
+        run: cargo zigbuild --release --target ${{ matrix.arch }}-unknown-linux-gnu.2.28
+      - name: Packages
+        run: |
+          target=${{ matrix.arch }}-unknown-linux-gnu
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          cargo deb --no-build --no-strip --target "$target"
+          cargo generate-rpm --target "$target"
+          mkdir -p dist "$BIN-$version"
+          cp target/$target/debian/*.deb target/$target/generate-rpm/*.rpm dist/
+          cp target/$target/release/$BIN README.md LICENSE "$BIN-$version/"
+          cp -r config "$BIN-$version/"
+          cp deploy/monrustic-zone-forwarder.service "$BIN-$version/"
+          tar czf "dist/$BIN-$version-${{ matrix.arch }}-linux.tar.gz" "$BIN-$version"
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+
+  # Cross-builds amd64 and aarch64 binaries against the libraries of a FreeBSD release (from its
+  # base.txz) and packages them in a FreeBSD VM, as GitHub has no FreeBSD runners. pkg only
+  # installs packages on the FreeBSD major version they were built for, so one per major. Like
+  # the official packages, they are built on the oldest supported minor release: pkg asks before
+  # installing a package built on a newer minor release than the running one.
+  freebsd:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ["14.4", "15.0"]
+        arch: [x86_64, aarch64]
+    env:
+      # Outside of the workspace, which is copied into the VM.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../target
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: sed -i "0,/^version = \".*\"/s//version = \"${GITHUB_REF_NAME#v}\"/" Cargo.toml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-freebsd
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: freebsd-${{ matrix.release }}-${{ matrix.arch }}
+          workspaces: ". -> ../target"
+      - name: Build
+        run: |
+          sudo apt-get install -y -q lld
+          target=${{ matrix.arch }}-unknown-freebsd
+          # FreeBSD names the architectures amd64 and arm64 (aarch64 in packages).
+          dist=$([ "${{ matrix.arch }}" = x86_64 ] && echo amd64 || echo arm64)
+          sysroot=$RUNNER_TEMP/sysroot
+          mkdir -p "$sysroot"
+          curl -sfL "https://download.freebsd.org/releases/$dist/${{ matrix.release }}-RELEASE/base.txz" \
+            | tar -xJf - -C "$sysroot" ./lib ./usr/lib ./usr/include
+          # The forwarder has no C code: clang only links, against the release's libraries.
+          linker=$RUNNER_TEMP/cc
+          printf '#!/bin/sh\nexec clang --target=%s%s --sysroot=%s -fuse-ld=lld "$@"\n' \
+            "$target" "${{ matrix.release }}" "$sysroot" > "$linker"
+          chmod +x "$linker"
+          export "CARGO_TARGET_$(echo "$target" | tr a-z- A-Z_)_LINKER=$linker"
+          cargo build --release --target "$target"
+          install -D -m 0755 "$CARGO_TARGET_DIR/$target/release/$BIN" "build/$BIN"
+          file "build/$BIN"
+      - name: Package on FreeBSD ${{ matrix.release }}
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: ${{ matrix.release }}
+          run: |
+            set -ex
+            arch=$([ "${{ matrix.arch }}" = x86_64 ] && echo amd64 || echo aarch64)
+            sh packaging/freebsd/build-pkg.sh build/monrustic-zone-forwarder dist "$arch"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freebsd-${{ matrix.release }}-${{ matrix.arch }}
+          path: dist/*.pkg
+
+  # Installs, runs and removes the packages on the supported distributions.
+  install-test:
+    needs: linux
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "debian:12", kind: deb }
+          - { image: "debian:13", kind: deb }
+          - { image: "ubuntu:22.04", kind: deb }
+          - { image: "ubuntu:24.04", kind: deb }
+          - { image: "rockylinux/rockylinux:8", kind: rpm }
+          - { image: "rockylinux/rockylinux:9", kind: rpm }
+          - { image: "almalinux:10", kind: rpm }
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64
+          path: dist
+      - name: Install
+        run: |
+          if [ "${{ matrix.kind }}" = deb ]; then
+            apt-get update -q && apt-get install -y -q ./dist/*.deb
+          else
+            dnf install -y ./dist/*.rpm
+          fi
+      - name: Check
+        run: |
+          set -x
+          monrustic-zone-forwarder --version
+          id monrustic-zone-forwarder
+          test "$(stat -c '%U:%G %a' /etc/monrustic/forwarder.yaml)" = "root:monrustic-zone-forwarder 640"
+          test -f /usr/lib/systemd/system/monrustic-zone-forwarder.service
+      - name: Remove
+        run: |
+          if [ "${{ matrix.kind }}" = deb ]; then apt-get purge -y monrustic-zone-forwarder; else dnf remove -y monrustic-zone-forwarder; fi
+          test ! -e /usr/bin/monrustic-zone-forwarder
+
+  # Installs, runs and removes the FreeBSD packages in fresh VMs: amd64 on the minor release the
+  # packages were built on and the newest one, aarch64 (emulated) on the newest one.
+  freebsd-install-test:
+    needs: freebsd
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { release: "14.4", package: "14.4", arch: x86_64 }
+          - { release: "14.5", package: "14.4", arch: x86_64 }
+          - { release: "15.0", package: "15.0", arch: x86_64 }
+          - { release: "15.1", package: "15.0", arch: x86_64 }
+          - { release: "14.5", package: "14.4", arch: aarch64 }
+          - { release: "15.1", package: "15.0", arch: aarch64 }
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: freebsd-${{ matrix.package }}-${{ matrix.arch }}
+          path: dist
+      - name: Install, run and remove on FreeBSD ${{ matrix.release }} (${{ matrix.arch }})
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: ${{ matrix.release }}
+          arch: ${{ matrix.arch }}
+          run: |
+            set -ex
+            freebsd-version
+            # No input: a question from pkg (e.g. about a package built on a newer minor release)
+            # must not read the rest of this script as its answer.
+            pkg add dist/monrustic-zone-forwarder-*.pkg </dev/null
+            monrustic-zone-forwarder --version
+            id monrustic-zone-forwarder
+            test "$(stat -f '%Su:%Sg %Lp' /usr/local/etc/monrustic/forwarder.yaml)" = "root:monrustic-zone-forwarder 640"
+            test -f /usr/local/etc/rc.d/monrustic_zone_forwarder
+            sysrc monrustic_zone_forwarder_enable=YES
+            # The forwarder binds the listen port eagerly; connections to upstream are made lazily
+            # (only when an agent connects), so it starts cleanly with a placeholder upstream.
+            service monrustic_zone_forwarder start </dev/null >/dev/null 2>&1
+            sleep 5
+            service monrustic_zone_forwarder status
+            pgrep -U monrustic-zone-forwarder -f 'monrustic-zone-forwarder'
+            grep 'listening for agent' /var/log/messages
+            pkg delete -y monrustic-zone-forwarder
+            sleep 2
+            if pgrep -f 'monrustic-zone-forwarder --config'; then exit 1; fi
+            test ! -e /usr/local/bin/monrustic-zone-forwarder
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, freebsd, install-test, freebsd-install-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Publish
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes --verify-tag
+          gh release upload "$TAG" dist/* --clobber

@@ -1,0 +1,24 @@
+# Package (Debian/RPM) installation service file.
+# The binary is installed at /usr/bin/monrustic-zone-forwarder by the package manager.
+# For manual / tarball installations use deploy/monrustic-zone-forwarder.service instead,
+# which expects the binary at /opt/monrustic/bin/monrustic-zone-forwarder.
+[Unit]
+Description=Monrustic zone forwarder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=monrustic-zone-forwarder
+Group=monrustic-zone-forwarder
+ExecStart=/usr/bin/monrustic-zone-forwarder --config /etc/monrustic/forwarder.yaml
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# The forwarder writes nothing to disk at runtime; no ReadWritePaths needed.
+
+[Install]
+WantedBy=multi-user.target

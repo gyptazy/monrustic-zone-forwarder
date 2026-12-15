@@ -1,0 +1,90 @@
+[package]
+name = "monrustic-zone-forwarder"
+version = "0.3.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+authors = ["Florian Paul Azim Hoberg (@gyptazy) <gyptazy@gyptazy.com>"]
+homepage = "https://monrustic.net"
+description = "Monrustic zone forwarder for microsegmented networks"
+
+[[bin]]
+name = "monrustic-zone-forwarder"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+ipnet = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+socket2 = "0.5"
+serde_yml = "0.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "signal", "sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Packages: `cargo deb` (Debian, Ubuntu) and `cargo generate-rpm` (RHEL, Rocky, Alma, Fedora, SUSE).
+# Built by .github/workflows/build.yml; binaries are linked against glibc 2.28.
+[package.metadata.deb]
+maintainer = "Florian Paul Azim Hoberg (@gyptazy) <gyptazy@gyptazy.com>"
+copyright = "Florian Paul Azim Hoberg"
+section = "net"
+priority = "optional"
+depends = "libc6 (>= 2.28), passwd"
+extended-description = """\
+Transparently relays Monrustic agent connections to a Monrustic server, \
+acting as a TCP relay at the boundary of a microsegmented network zone. \
+The Noise protocol handshake is end-to-end between each agent and the \
+server; the forwarder cannot decrypt agent traffic."""
+maintainer-scripts = "packaging/debian/"
+assets = [
+    ["target/release/monrustic-zone-forwarder", "usr/bin/", "755"],
+    ["config/forwarder.yaml", "etc/monrustic/forwarder.yaml", "640"],
+    ["packaging/monrustic-zone-forwarder.service", "usr/lib/systemd/system/", "644"],
+    ["README.md", "usr/share/doc/monrustic-zone-forwarder/", "644"],
+]
+
+[package.metadata.generate-rpm]
+summary = "Monrustic zone forwarder for microsegmented networks"
+auto-req = "no"
+assets = [
+    { source = "target/release/monrustic-zone-forwarder", dest = "/usr/bin/monrustic-zone-forwarder", mode = "755" },
+    { source = "config/forwarder.yaml", dest = "/etc/monrustic/forwarder.yaml", mode = "640", config = "noreplace" },
+    { source = "packaging/monrustic-zone-forwarder.service", dest = "/usr/lib/systemd/system/monrustic-zone-forwarder.service", mode = "644" },
+    { source = "README.md", dest = "/usr/share/doc/monrustic-zone-forwarder/README.md", mode = "644", doc = true },
+]
+pre_install_script = """
+getent passwd monrustic-zone-forwarder >/dev/null || \
+    useradd --system --user-group --home-dir /nonexistent --no-create-home \
+        --shell /usr/sbin/nologin --comment "Monrustic zone forwarder" monrustic-zone-forwarder
+"""
+post_install_script = """
+chown root:monrustic-zone-forwarder /etc/monrustic/forwarder.yaml
+chmod 0640 /etc/monrustic/forwarder.yaml
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    if [ "$1" -ge 2 ]; then
+        systemctl try-restart monrustic-zone-forwarder.service || true
+    else
+        echo "Monrustic zone forwarder installed. Configure /etc/monrustic/forwarder.yaml, then run:"
+        echo "  systemctl enable --now monrustic-zone-forwarder"
+    fi
+fi
+"""
+pre_uninstall_script = """
+if [ "$1" -eq 0 ] && [ -d /run/systemd/system ]; then
+    systemctl disable --now monrustic-zone-forwarder.service >/dev/null 2>&1 || true
+fi
+"""
+post_uninstall_script = """
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi
+"""
+
+[package.metadata.generate-rpm.requires]
+glibc = ">= 2.28"
+shadow-utils = "*"
+
+[profile.release]
+lto = "thin"
+strip = true

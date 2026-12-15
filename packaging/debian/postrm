@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi
+if [ "$1" = "purge" ]; then
+    if getent passwd monrustic-zone-forwarder >/dev/null; then
+        userdel monrustic-zone-forwarder || true
+    fi
+fi
+
+exit 0

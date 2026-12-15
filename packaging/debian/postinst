@@ -1,0 +1,26 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    if ! getent passwd monrustic-zone-forwarder >/dev/null; then
+        useradd --system --user-group --home-dir /nonexistent --no-create-home \
+            --shell /usr/sbin/nologin --comment "Monrustic zone forwarder" monrustic-zone-forwarder
+    fi
+    # The config holds the upstream server address: readable by root and the service user only.
+    chown root:monrustic-zone-forwarder /etc/monrustic/forwarder.yaml
+    chmod 0640 /etc/monrustic/forwarder.yaml
+
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        systemctl enable monrustic-zone-forwarder.service >/dev/null 2>&1 || true
+        if [ -n "$2" ]; then
+            # Upgrade: restart a running forwarder with the new version.
+            systemctl try-restart monrustic-zone-forwarder.service || true
+        else
+            echo "Monrustic zone forwarder installed. Configure /etc/monrustic/forwarder.yaml, then run:"
+            echo "  systemctl start monrustic-zone-forwarder"
+        fi
+    fi
+fi
+
+exit 0

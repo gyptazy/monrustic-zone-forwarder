@@ -1,0 +1,59 @@
+# Monrustic Zone Forwarder configuration
+#
+# The zone forwarder transparently relays agent connections to the Monrustic
+# server. It acts as a TCP relay at the boundary of a microsegmented network
+# zone: agents inside the zone connect to the forwarder; the forwarder reaches
+# the server on their behalf.
+#
+# The Noise protocol handshake is end-to-end between each agent and the server.
+# The forwarder moves raw bytes and cannot decrypt agent traffic.
+#
+# Agent configuration when using a zone forwarder:
+#   server: "<this host>:7071"          # point agents at the forwarder
+#   server_public_key: "<server key>"   # the REAL server's public key (unchanged)
+#   private_key: "<agent key>"          # unchanged — no key changes needed
+
+# ---------------------------------------------------------------------------
+# Listener
+# ---------------------------------------------------------------------------
+
+# Addresses to listen on for incoming agent connections.
+listen:
+  - "0.0.0.0:7071"   # IPv4
+  - "[::]:7071"       # IPv6 (v6-only; does not conflict with the IPv4 entry above)
+
+# ---------------------------------------------------------------------------
+# Upstream server
+# ---------------------------------------------------------------------------
+
+# The Monrustic server to forward connections to.
+# Format: "host:port" or "ip:port". The default agent port is 7071.
+upstream: "<server>:7071"
+
+# ---------------------------------------------------------------------------
+# Access control (optional)
+# ---------------------------------------------------------------------------
+
+# Only allow connections from these source CIDRs.
+# An empty list (the default) allows connections from any source.
+# Use this to enforce that only agents in the expected zone can connect.
+#
+# allowed_sources:
+#   - "10.0.0.0/8"
+#   - "172.16.0.0/12"
+#   - "192.168.0.0/16"
+
+# ---------------------------------------------------------------------------
+# Limits
+# ---------------------------------------------------------------------------
+
+# Maximum number of concurrent forwarded connections.
+max_connections: 1024
+
+# ---------------------------------------------------------------------------
+# Logging
+# ---------------------------------------------------------------------------
+
+logging:
+  # error, warn, info, debug or trace (RUST_LOG environment variable overrides this).
+  level: "info"
