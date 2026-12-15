@@ -74,7 +74,8 @@ pub async fn run(cfg: Config) -> Result<()> {
     }
 
     // Listeners run on spawned tasks; block here until shutdown signal.
-    Ok(std::future::pending::<()>().await)
+    std::future::pending::<()>().await;
+    Ok(())
 }
 
 async fn relay(mut agent: TcpStream, peer: SocketAddr, upstream: &str) -> Result<()> {
