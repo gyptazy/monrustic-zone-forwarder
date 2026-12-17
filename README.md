@@ -54,8 +54,8 @@ The zone forwarder can be installed in minutes on an already running Debian syst
 
 **1. Install the forwarder:**
 ```sh
-wget https://github.com/gyptazy/monrustic-zone-forwarder/releases/download/v0.3.0/monrustic-zone-forwarder_0.3.0-1_amd64.deb
-apt-get -y install ./monrustic-zone-forwarder_0.3.0-1_amd64.deb
+wget https://github.com/gyptazy/monrustic-zone-forwarder/releases/download/v0.4.0/monrustic-zone-forwarder_0.4.0-1_amd64.deb
+apt-get -y install ./monrustic-zone-forwarder_0.4.0-1_amd64.deb
 ```
 
 **2. Set the upstream server** in `/etc/monrustic/forwarder.yaml`:

@@ -1,5 +1,5 @@
 # Builds binaries and packages (.deb, .rpm, FreeBSD .pkg, .tar.gz) and, for tags like
-# v0.3.0, publishes a GitHub release with all artifacts and a SHA256SUMS file.
+# v0.4.0, publishes a GitHub release with all artifacts and a SHA256SUMS file.
 name: Build
 
 on:
