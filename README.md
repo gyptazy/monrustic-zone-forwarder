@@ -22,6 +22,7 @@ The zone forwarder of [Monrustic](https://monrustic.net), a lightweight monitori
   - [Debian Package](#debian-package)
   - [RedHat Package](#redhat-package)
   - [Manual Installation](#manual-installation)
+  - [Container Image](#container-image)
   - [From Source](#from-source)
   - [Package Contents](#package-contents)
 - [Ports & Firewalling](#ports--firewalling)
@@ -120,6 +121,13 @@ install -m 0755 monrustic-zone-forwarder /opt/monrustic/bin/
 install -m 0640 -g monrustic-zone-forwarder config/forwarder.yaml /etc/monrustic/forwarder.yaml
 install -m 0644 deploy/monrustic-zone-forwarder.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now monrustic-zone-forwarder
+```
+
+### Container Image
+The official Monrustic zone forwarder container image is available for amd64 and arm64 at the following registry:
+
+```
+packages.gyptazy.com/gyptazy/monrustic-zone-forwarder:latest
 ```
 
 ### From Source
