@@ -17,7 +17,7 @@ FROM rust:1-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
-RUN cargo build --release --locked
+RUN cargo build --release
 
 FROM debian:trixie-slim
 RUN apt-get update \
